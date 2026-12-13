@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>NADHIR | Prototype preview in 3D</title>
+    <meta name="description" content="Interactive 3D preview of the NADHIR monitoring box: camera, microphone, status lights, and how it is installed in front of a substation panel." />
+    <meta name="theme-color" content="#0B1F3A" />
+    <link rel="icon" href="assets/nadhir-logo.webp" type="image/webp" />
+    <link rel="preload" href="assets/fonts/cormorant-sc-600.woff" as="font" type="font/woff" crossorigin />
+    <style>
+      @font-face { font-family: "Cormorant SC"; src: url("assets/fonts/cormorant-sc-600.woff") format("woff"); font-weight: 600; font-display: swap; }
+      @font-face { font-family: Manrope; src: url("assets/fonts/manrope-400.woff") format("woff"); font-weight: 400; font-display: swap; }
+      @font-face { font-family: Manrope; src: url("assets/fonts/manrope-600.woff") format("woff"); font-weight: 600 800; font-display: swap; }
+      :root { --navy: #0b1f3a; --ivory: #f4f1e8; --sky: #6ea9d9; --amber: #d99a32; --muted: #bdccdc; --rule: #364a61;
+              --display: "Cormorant SC", Georgia, serif; --body: Manrope, Arial, sans-serif; }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; overflow: hidden; }
+      body { background: radial-gradient(120% 90% at 60% 35%, #17365c 0%, var(--navy) 55%, #06121f 100%); color: var(--ivory);
+             font: 400 15px/1.5 var(--body); -webkit-font-smoothing: antialiased; }
+      canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; cursor: grab; touch-action: none; }
+      canvas:active { cursor: grabbing; }
+      button { font: inherit; color: inherit; cursor: pointer; }
+      button:focus-visible { outline: 2px solid var(--sky); outline-offset: 2px; }
+
+      header { position: fixed; top: 24px; left: 28px; right: 28px; display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; }
+      header > * { pointer-events: auto; }
+      .brand { display: flex; align-items: center; gap: 14px; text-decoration: none; color: inherit; }
+      .brand img { height: 46px; width: auto; }
+      h1 { font: 600 clamp(26px, 3vw, 40px)/1 var(--display); letter-spacing: .02em; margin: 0; }
+      .kicker { font-size: 12px; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); margin-top: 6px; }
+      .top-actions { display: flex; gap: 8px; }
+      .ghost { background: #ffffff10; border: 1px solid #ffffff26; border-radius: 10px; padding: 8px 14px; font-size: 13.5px; }
+      .ghost:hover { background: #ffffff1f; }
+      .ghost[aria-pressed="true"] { background: var(--ivory); color: var(--navy); border-color: var(--ivory); }
+
+      /* State panel: what the box shows, and the story */
+      .panel { position: fixed; left: 28px; bottom: 28px; width: min(400px, calc(100% - 56px)); background: #0b1f3ad9; backdrop-filter: blur(8px);
+               border: 1px solid var(--rule); border-radius: 16px; padding: 18px 20px 16px; }
+      .panel h2 { font: 600 11.5px/1 var(--body); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; }
+      .states { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+      .states button { background: #ffffff0d; border: 1px solid #ffffff22; border-radius: 10px; padding: 9px 4px 8px; font-size: 12px; font-weight: 600; display: grid; justify-items: center; gap: 6px; }
+      .states button i { width: 12px; height: 12px; border-radius: 50%; background: var(--c); box-shadow: 0 0 10px var(--c); }
+      .states button[aria-pressed="true"] { background: #ffffff24; border-color: var(--c); }
+      .story { margin-top: 14px; min-height: 66px; }
+      .story b { display: block; font-size: 16px; margin-bottom: 2px; }
+      .story span { color: var(--muted); font-size: 13.5px; }
+      .tour { margin-top: 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12.5px; color: var(--muted); }
+      .progress { flex: 1; height: 3px; background: #ffffff1c; border-radius: 3px; overflow: hidden; }
+      .progress i { display: block; height: 100%; width: 0; background: var(--amber); }
+
+      /* Hotspots projected from 3D points */
+      .hotspot { position: fixed; left: 0; top: 0; display: flex; align-items: center; gap: 8px; background: none; border: 0; padding: 0;
+                 transform: translate(-9px, -9px); transition: opacity .25s; white-space: nowrap; }
+      .hotspot .dot { width: 18px; height: 18px; border-radius: 50%; background: var(--amber); border: 3px solid #0b1f3a; box-shadow: 0 0 0 2px var(--amber), 0 0 18px #d99a3299; flex: none; }
+      .hotspot .lbl { background: #0b1f3ae6; border: 1px solid var(--rule); border-radius: 8px; padding: 4px 10px; font-size: 13px; font-weight: 600; }
+      .hotspot.behind { opacity: 0; pointer-events: none; }
+      .hotspot[aria-expanded="true"] .lbl { background: var(--ivory); color: var(--navy); border-color: var(--ivory); }
+      .detail { position: fixed; right: 28px; bottom: 28px; width: min(340px, calc(100% - 56px)); background: var(--ivory); color: var(--navy);
+                border-radius: 16px; padding: 18px 20px; box-shadow: 0 16px 40px #0007; }
+      .detail h3 { font: 600 24px/1.1 var(--display); margin: 0 0 6px; }
+      .detail p { margin: 0; font-size: 14px; color: #33475f; }
+      .detail button { position: absolute; top: 10px; right: 10px; background: none; border: 0; font-size: 20px; line-height: 1; color: #33475f; }
+      .hint { position: fixed; right: 28px; top: 50%; transform: translateY(-50%); writing-mode: vertical-rl; font-size: 11.5px; letter-spacing: .16em; text-transform: uppercase; color: #bdccdc88; }
+      .note { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); font-size: 11.5px; color: #bdccdc99; }
+      .fallback { position: fixed; inset: 0; display: grid; place-items: center; text-align: center; padding: 30px; }
+      .fallback img { max-width: min(560px, 90vw); border-radius: 16px; }
+      @media (max-width: 760px) { .hint, .hotspot .lbl { display: none; } .detail { bottom: auto; top: 110px; } header { top: 16px; left: 16px; right: 16px; } .panel { left: 16px; bottom: 16px; } }
+      @media (prefers-reduced-motion: reduce) { .hotspot { transition: none; } }
+    </style>
+  </head>
+  <body>
+    <canvas id="scene" tabindex="0" aria-label="3D model of the NADHIR monitoring box. Drag to rotate, scroll to zoom."></canvas>
+
+    <header>
+      <a class="brand" href="index.html" aria-label="Back to the NADHIR website">
+        <img src="assets/nadhir-mark.webp" alt="" />
+        <div><h1>NADHIR monitoring box</h1><div class="kicker">Prototype preview · concept model</div></div>
+      </a>
+      <div class="top-actions">
+        <button class="ghost" id="installed" aria-pressed="false" title="Show it in front of a substation panel (I)">Installed view</button>
+        <button class="ghost" id="spin" aria-pressed="true" title="Auto-rotate (A)">Auto-rotate</button>
+        <button class="ghost" id="reset" title="Reset view (R)">Reset</button>
+        <button class="ghost" id="full" title="Full screen (F)">Full screen</button>
+      </div>
+    </header>
+
+    <section class="panel" aria-labelledby="state-title">
+      <h2 id="state-title">What the box shows</h2>
+      <div class="states" role="group" aria-label="Box state">
+        <button data-state="NORMAL" style="--c:#35d06a" aria-pressed="true"><i></i>Normal</button>
+        <button data-state="WATCH" style="--c:#ffa21a" aria-pressed="false"><i></i>Watch</button>
+        <button data-state="INTERVENE_NOW" style="--c:#ff3b2a" aria-pressed="false"><i></i>Intervene</button>
+        <button data-state="FAULT" style="--c:#8b98a5" aria-pressed="false"><i></i>Fault</button>
+      </div>
+      <div class="story" id="story" role="status" aria-live="polite"></div>
+      <div class="tour"><button class="ghost" id="tour">▶ Play tour</button><div class="progress"><i id="bar"></i></div></div>
+    </section>
+
+    <div id="hotspots"></div>
+    <aside class="detail" id="detail" hidden><button id="close" aria-label="Close">×</button><h3 id="d-title"></h3><p id="d-text"></p></aside>
+    <div class="hint" aria-hidden="true">Drag to rotate · scroll to zoom</div>
+    <p class="note">Illustrative proportions. Final enclosure follows the approved CAD.</p>
+
+    <script src="js/model3d.js"></script>
+    <script src="js/prototype.js"></script>
+  </body>
+</html>

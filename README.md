@@ -67,4 +67,6 @@ See each module's README for details, calibration and limitations.
 
 **Deployment** (dashboard, database and alerts on an AWS server; the Pi as the sensor box): see [deploy/README.md](deploy/README.md).
 
+**Booth / jury demo without the hardware** (demo account, test bench as a virtual box, 3D prototype page): see [BOOTH_DEMO.md](BOOTH_DEMO.md).
+
 **Physical prototype on a Raspberry Pi 4** (camera, USB mic, LEDs + buzzer, dashboard on the Pi, start on boot): see [RASPBERRY_PI.md](RASPBERRY_PI.md).

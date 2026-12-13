@@ -555,6 +555,9 @@
     };
   }
 
+  // Shared with prototype.html (full-screen booth viewer), which builds its own scene.
+  window.NadhirModel = { loadLibrary, createEnclosure, brandInk };
+
   const host = document.querySelector("[data-product-viewer]");
   if (!host) return;
   const canvas = host.querySelector("canvas"),

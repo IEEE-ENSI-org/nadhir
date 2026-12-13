@@ -23,6 +23,7 @@ dist/
 # Dashboard login secrets (generated on first start)
 .secret_key
 .device_token
+.booth_token
 .telegram_token
 
 # Device check snapshots

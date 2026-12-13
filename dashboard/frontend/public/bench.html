@@ -47,6 +47,20 @@
   body.camera .camera-btn { display: block; }
   .camera-btn:hover { opacity: 1; }
   kbd { font: 12px ui-monospace, monospace; background: #e4e5e8; border-radius: 4px; padding: 1px 5px; }
+  /* Virtual box (booth demo without the physical prototype) */
+  .vbox { margin: 16px -20px 0; padding: 2px 20px 14px; background: #eef3f8; border-block: 1px solid var(--line); }
+  .vbox h2 { display: flex; align-items: center; gap: 8px; }
+  .vstate { font: 700 11px/1 'Segoe UI', Arial, sans-serif; letter-spacing: .05em; padding: 4px 8px; border-radius: 99px; background: #c9d1d8; color: #33414e; }
+  .vstate.NORMAL { background: #2e9e4f; color: #fff; } .vstate.WATCH { background: #e7a321; color: #241a03; }
+  .vstate.INTERVENE_NOW { background: #cf3524; color: #fff; animation: blink 1s steps(2) infinite; }
+  .vstate.UNPLUGGED, .vstate.ERROR { background: #59636d; color: #fff; }
+  @keyframes blink { 50% { opacity: .45; } }
+  .vinfo { font-size: 13px; color: var(--muted); margin-top: 8px; }
+  .vinfo b { color: var(--ink); }
+  .check { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; color: var(--muted); margin-top: 10px; }
+  .caption { position: fixed; left: 50%; bottom: 3vmin; transform: translateX(-50%); max-width: min(780px, 90vw); background: #0c2340e8; color: #fff; padding: 12px 20px; border-radius: 12px; font-size: 17px; text-align: center; box-shadow: 0 8px 30px #0004; }
+  .caption small { display: block; opacity: .7; font-size: 13px; margin-top: 2px; }
+  body:not(.camera) .caption { left: calc((100% - 340px) / 2); }
   @media (max-width: 800px) { body { grid-template-columns: 1fr; } .controls { max-height: none; border-left: 0; border-top: 1px solid var(--line); } }
 </style>
 </head>
@@ -64,6 +78,30 @@
   <h1>Test bench</h1>
   <p>Place this screen in front of the Pi camera and the speaker near its microphone. Matte screen, medium brightness, slightly angled to avoid glare.</p>
 
+  <section class="vbox" id="vbox" aria-labelledby="vbox-title">
+    <h2 id="vbox-title">Virtual box <span class="vstate" id="vstate">not connected</span></h2>
+    <p id="vbox-help">No camera needed: this page sends what it shows straight to the dashboard, as the box would. Open the link printed by <kbd>booth.py setup</kbd> once, then press Connect.</p>
+    <div class="row">
+      <button id="vconnect">Connect</button>
+      <button id="vunplug" aria-pressed="false" disabled title="Stop sending: the dashboard goes SYSTEM OFFLINE">Unplug box</button>
+      <button id="vguided" disabled>▶ Guided demo</button>
+    </div>
+    <div class="vinfo" id="vinfo" hidden></div>
+    <div id="vreplies" hidden>
+      <h2>Replies to alert <span id="valert">—</span></h2>
+      <div class="row">
+        <button data-reply="guard:1" title="Guard: nothing visible from outside">Guard · 1 nothing visible</button>
+        <button data-reply="guard:2" title="Guard: smoke, smell or noise">Guard · 2 smoke/noise</button>
+      </div>
+      <div class="row" style="margin-top:6px">
+        <button data-reply="electrician:COMING">Electrician · Coming</button>
+        <button data-reply="electrician:WATCH">Electrician · Watch</button>
+        <button data-reply="electrician:FALSE ALARM">Electrician · False alarm</button>
+      </div>
+      <label class="check"><input type="checkbox" id="vtelegram"> Real Telegram alerts (contacts linked in Settings get them; replies then come from their phones)</label>
+    </div>
+  </section>
+
   <h2>Scenario</h2>
   <div class="scenarios" id="scenarios"></div>
   <div class="row" style="margin-top:8px">
@@ -78,7 +116,7 @@
   </div>
 
   <h2>Lamps &amp; siren</h2>
-  <p><b>Screen lamps are for people only.</b> The camera's lamp model was trained on real indicator lamps and doesn't recognise drawn ones. To test lamps, put a real one (LED, 22 mm pilot light) next to the screen.</p>
+  <p><b>Screen lamps are for people only.</b> The camera's lamp model was trained on real indicator lamps and doesn't recognise drawn ones. To test lamps, put a real one (LED, 22 mm pilot light) next to the screen. With the <b>virtual box</b> connected they count: the page reports lamps and siren itself.</p>
   <div class="row">
     <button data-lamp="red" aria-pressed="false">Red</button>
     <button data-lamp="orange" aria-pressed="false">Orange</button>
@@ -102,6 +140,7 @@
   <p style="margin-top:10px">Exact values from the address bar: <kbd>bench.html?oil=92&amp;lamps=red&amp;camera=1</kbd>. Gauges are read left to right as oil → winding → pressure, and lamps as red → orange → green, matching <kbd>box/box_config.json</kbd>.</p>
 </aside>
 <button class="camera-btn" id="show-controls">Controls (H)</button>
+<div class="caption" id="caption" role="status" hidden></div>
 
 <script>
 // Scales and thresholds match box/box_config.json and the dashboard's default settings.
@@ -293,6 +332,180 @@ if (['oil', 'winding', 'pressure', 'lamps', 'count'].some(k => q.has(k))) {
 if (q.get('camera') === '1') document.body.classList.add('camera');
 setInterval(() => tick(performance.now()), 250);
 render();
+</script>
+<script>
+// ── Virtual box: this page plays the role of the Raspberry Pi ──────────
+// Same reading format, same rules (dashboard/backend/rules.py) and same alert-on-worsening
+// behaviour as box/nadhir_box.py, so the dashboard can't tell the difference.
+const VB = {
+  token: '', on: false, unplugged: false, cfg: null, previous: 'NORMAL', last: null, lastAlert: null,
+  history: { oil_temp: [], winding_temp: [], pressure: [] }, timer: 0, guided: null, sent: 0, error: '',
+};
+const SEVERITY = { NORMAL: 0, WATCH: 1, INTERVENE_NOW: 2 };
+const RATE_WINDOW_S = 120;
+(function readToken() {               // bench.html#box=TOKEN (from booth.py) → remembered, then hidden
+  const m = location.hash.match(/box=([\w-]+)/);
+  if (m) { try { localStorage.setItem('nadhir.bench.token', m[1]); } catch {} history.replaceState(null, '', location.pathname + location.search); }
+  try { VB.token = m?.[1] || localStorage.getItem('nadhir.bench.token') || ''; } catch { VB.token = m?.[1] || ''; }
+})();
+const iso = (t = Date.now()) => new Date(t).toISOString().slice(0, 19) + 'Z';
+const rnd = (a, b) => Math.round((a + Math.random() * (b - a)) * 100) / 100;
+
+async function call(method, path, payload) {
+  const r = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', 'X-Device-Token': VB.token },
+                                         body: payload ? JSON.stringify(payload) : undefined });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || (data.errors || []).join('; ') || `HTTP ${r.status}`);
+  return data;
+}
+
+function thresholds() {
+  const out = {};
+  for (const i of VB.cfg?.instruments || []) if (i.kind === 'dial')
+    out[i.instrument_id] = { watch: i.watch_threshold, limit: i.limit_threshold, rise: i.max_rise_per_min };
+  return out;
+}
+
+function buildReading() {
+  const dials = DIALS.map((d, i) => {
+    const covered = i === 0 && state.covered;
+    return covered
+      ? { dial_id: d.id, value: null, unit: d.unit, confidence: rnd(0.05, 0.2), status: 'REJECTED', message: 'check needed' }
+      : { dial_id: d.id, value: Math.round(state.values[i] * 100) / 100, unit: d.unit, confidence: rnd(0.84, 0.97), status: 'OK', message: '' };
+  });
+  const lamp = (id, color) => ({ lamp_id: id, state: state.lamps[color] ? 'on' : 'off', color: state.lamps[color] ? color : null,
+                                 confidence: rnd(0.88, 0.98), status: 'OK' });
+  return { timestamp: iso(), site_id: VB.cfg?.site?.site_id || 'bench', dials,
+           lamps: [lamp('alarm_red', 'red'), lamp('alarm_orange', 'orange'), lamp('run_green', 'green')],
+           siren: { detected: state.siren, confidence: state.siren ? rnd(0.9, 0.98) : rnd(0.02, 0.1) } };
+}
+
+function evaluate(r) {              // port of rules.evaluate (the API itself decides SYSTEM_OFFLINE)
+  const th = thresholds(), now = Date.now(), hits = [], warns = [];
+  for (const d of r.dials) {
+    const t = th[d.dial_id];
+    if (!t || d.status === 'REJECTED' || d.value == null) continue;
+    const h = VB.history[d.dial_id].filter(([ts]) => now - ts > 0 && now - ts <= RATE_WINDOW_S * 1000);
+    const oldest = h[0], minutes = oldest ? (now - oldest[0]) / 60000 : 0;
+    if (d.value >= t.limit) hits.push(`${d.dial_id} above limit`);
+    else if (d.value >= t.watch) warns.push(`${d.dial_id} above watch threshold`);
+    else if (t.rise && oldest && minutes >= 1 / 3 && (d.value - oldest[1]) / minutes > t.rise) warns.push(`${d.dial_id} rising too fast`);
+    VB.history[d.dial_id] = [...h, [now, d.value]].slice(-200);
+  }
+  const lamps = r.lamps.filter(l => l.state === 'on' && (l.color === 'red' || l.color === 'orange')).map(l => `${l.lamp_id} lit`);
+  const dial = [...hits, ...warns], siren = r.siren.detected;
+  const families = [dial.length > 0, lamps.length > 0, siren].filter(Boolean).length;
+  const trigger = [...dial, ...lamps, ...(siren ? ['siren detected'] : [])].join(' + ');
+  if (hits.length || families >= 2) return { state: 'INTERVENE_NOW', trigger };
+  if (families) return { state: 'WATCH', trigger };
+  return { state: 'NORMAL', trigger: '' };
+}
+
+async function vboxTick() {
+  if (!VB.on || VB.unplugged) return;
+  const reading = buildReading(), result = evaluate(reading);
+  reading.system_state = result.state;
+  try {
+    await call('POST', '/readings', reading);
+    VB.sent++; VB.error = '';
+    if (SEVERITY[result.state] > SEVERITY[VB.previous]) await raiseAlert(result);
+    VB.previous = result.state;
+  } catch (e) { VB.error = e.message; }
+  VB.last = result.state;
+  vboxRender();
+}
+
+async function raiseAlert(result) {
+  const ts = iso(), real = document.getElementById('vtelegram').checked;
+  const people = (VB.cfg?.contacts || []).filter(c => c.role === 'electrician' || (result.state === 'INTERVENE_NOW' && c.role === 'guard'));
+  const alert = { alert_id: `V-${ts.slice(0, 19).replace(/[-:]/g, '')}-${Math.random().toString(16).slice(2, 8)}`,
+                  level: result.state, created_at: ts, trigger: result.trigger,
+                  // Empty list = the API notifies the contacts itself (Telegram). Otherwise the
+                  // recipients are recorded as notified, with replies sent from this page.
+                  recipients: real ? [] : people.map(c => ({ name: c.name, role: c.role, notified_at: iso(Date.now() + 1500) })),
+                  responses: [], outcome: null };
+  await call('POST', '/alerts', alert);
+  VB.lastAlert = alert;
+}
+
+async function reply(role, value) {
+  if (!VB.lastAlert) return;
+  try {
+    if (role === 'electrician' && value !== '1') await call('POST', `/alerts/${VB.lastAlert.alert_id}/responses`, { role, reply: '1', replied_at: iso() });
+    await call('POST', `/alerts/${VB.lastAlert.alert_id}/responses`, { role, reply: value, replied_at: iso() });
+  } catch (e) { VB.error = e.message; vboxRender(); }
+}
+
+async function connect() {
+  if (!VB.token) {
+    const t = prompt('Box token (printed by  booth.py setup  or  api.py add-box):');
+    if (!t) return;
+    VB.token = t.trim(); try { localStorage.setItem('nadhir.bench.token', VB.token); } catch {}
+  }
+  try {
+    VB.cfg = await call('GET', '/config');
+    VB.on = true; VB.unplugged = false; VB.error = '';
+    clearInterval(VB.timer); VB.timer = setInterval(vboxTick, 2000); vboxTick();
+  } catch (e) {
+    VB.on = false; VB.error = e.message;
+    if (/unknown device token/.test(e.message)) { VB.token = ''; try { localStorage.removeItem('nadhir.bench.token'); } catch {} }
+  }
+  vboxRender();
+}
+
+function vboxRender() {
+  const $ = id => document.getElementById(id);
+  const s = $('vstate'), stateName = !VB.on ? (VB.error ? 'ERROR' : '') : VB.unplugged ? 'UNPLUGGED' : VB.last || '';
+  s.className = 'vstate ' + stateName;
+  s.textContent = !VB.on ? (VB.error ? 'error' : 'not connected') : VB.unplugged ? 'unplugged' : (VB.last || '…').replace('_', ' ');
+  $('vconnect').textContent = VB.on ? 'Reconnect' : 'Connect';
+  $('vunplug').disabled = $('vguided').disabled = !VB.on;
+  $('vunplug').setAttribute('aria-pressed', VB.unplugged);
+  $('vunplug').textContent = VB.unplugged ? 'Plug box back in' : 'Unplug box';
+  $('vguided').textContent = VB.guided ? '■ Stop guided demo' : '▶ Guided demo';
+  $('vbox-help').hidden = VB.on;
+  $('vreplies').hidden = !VB.on;
+  $('valert').textContent = VB.lastAlert ? `${VB.lastAlert.level.replace('_', ' ')} · ${VB.lastAlert.alert_id.slice(2, 17)}` : 'none yet';
+  document.querySelectorAll('[data-reply]').forEach(b => { b.disabled = !VB.lastAlert; });
+  const info = $('vinfo');
+  info.hidden = !VB.on && !VB.error;
+  info.innerHTML = VB.error ? `<b style="color:#a3281a">${VB.error}</b>` : !VB.cfg ? '' :
+    `Sending to <b>${VB.cfg.site.name}</b> every 2 s · ${VB.sent} readings` +
+    (VB.unplugged ? `<br>Silent now: the dashboard shows SYSTEM OFFLINE after ${VB.cfg.settings.offline_timeout_s} s.` : '');
+}
+
+document.getElementById('vconnect').addEventListener('click', connect);
+document.getElementById('vunplug').addEventListener('click', () => { VB.unplugged = !VB.unplugged; if (!VB.unplugged) VB.previous = 'NORMAL'; vboxRender(); });
+document.querySelectorAll('[data-reply]').forEach(b => b.addEventListener('click', () => {
+  const [role, value] = b.dataset.reply.split(':'); reply(role, value);
+}));
+
+// ── Guided demo: a 3-minute story for visitors, captions on screen ─────
+const STORY = [
+  { at: 0,   do: () => { VB.unplugged = false; setScenario('normal', true); }, say: 'Normal night at the substation', sub: 'The box reads the gauges every 2 seconds · dashboard green' },
+  { at: 15,  do: () => { state.fast = true; setScenario('drift', true); }, say: 'Oil temperature starts to drift', sub: 'Rising too fast or above 85 °C → WATCH, the electrician is told' },
+  { at: 60,  do: () => { setScenario('limit', true); state.values[0] = Math.max(state.values[0], 94); }, say: 'It keeps climbing toward the 100 °C limit', sub: 'Past the limit, the red lamp lights → INTERVENE NOW: guard and electrician alerted' },
+  { at: 80,  do: () => { state.siren = true; }, say: 'The site alarm sounds', sub: 'Heard by the microphone: a second independent signal' },
+  { at: 92,  do: () => reply('guard', '1'), say: 'The guard answers: nothing visible from outside', sub: 'He never enters the room · see the alert timeline' },
+  { at: 102, do: () => reply('electrician', 'COMING'), say: 'The electrician answers: coming', sub: 'Response time is logged for the monthly report' },
+  { at: 115, do: () => { state.fast = false; setScenario('normal', true); setScenario('cover', true); }, say: 'Fixed. Then someone covers a gauge', sub: 'NADHIR never invents a value: “check needed”' },
+  { at: 135, do: () => { setScenario('normal', true); VB.unplugged = true; }, say: 'The box loses power', sub: 'Silence is an alarm too → SYSTEM OFFLINE' },
+  { at: 165, do: () => { VB.unplugged = false; VB.previous = 'NORMAL'; }, say: 'Power back: monitoring resumes', sub: '' },
+  { at: 180, end: true },
+];
+function guided() {
+  const cap = document.getElementById('caption');
+  if (VB.guided) { VB.guided.forEach(clearTimeout); VB.guided = null; cap.hidden = true; vboxRender(); return; }
+  unlockAudio();
+  VB.guided = STORY.map(step => setTimeout(() => {
+    if (step.end) { VB.guided = null; cap.hidden = true; vboxRender(); return; }
+    step.do(); cap.hidden = false; cap.innerHTML = `${step.say}${step.sub ? `<small>${step.sub}</small>` : ''}`; vboxRender();
+  }, step.at * 1000));
+}
+document.getElementById('vguided').addEventListener('click', guided);
+
+vboxRender();
+if (VB.token) connect();          // reconnect by itself after a reload
 </script>
 </body>
 </html>
